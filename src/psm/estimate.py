@@ -69,3 +69,24 @@ def bootstrap(fn, df: pd.DataFrame, reps: int = 200, seed: int = 0) -> tuple[flo
     rng = np.random.default_rng(seed)
     vals = [fn(df.iloc[rng.integers(0, len(df), len(df))]) for _ in range(reps)]
     return float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))
+
+
+def e_value(df: pd.DataFrame, covs: list[str]) -> dict:
+    """VanderWeele & Ding's E-value for the matched risk ratio: the minimum strength (as a risk ratio) an
+    unmeasured confounder would need with both the app and churn to fully explain the effect away."""
+    ps = propensity(df, covs)
+    logit = np.log(ps / (1 - ps))
+    t = df.app_installed.to_numpy()
+    _, idx = NearestNeighbors(n_neighbors=1).fit(logit[~t].reshape(-1, 1)).kneighbors(logit[t].reshape(-1, 1))
+    p1 = df[t].churned.mean()
+    p0 = df[~t].iloc[idx.ravel()].churned.mean()
+    rr = p0 / p1 if p1 < p0 else p1 / p0  # protective effects are inverted first
+    return {"matched_risk_ratio": round(float(p1 / p0), 3), "e_value": round(float(rr + np.sqrt(rr * (rr - 1))), 2)}
+
+
+def confounder_strength(df_full: pd.DataFrame) -> dict:
+    """How strongly the hidden satisfaction score is tied to the app and to churn, as risk ratios (top vs
+    bottom half), to compare with the E-value."""
+    hi = df_full.satisfaction > df_full.satisfaction.median()
+    return {"app_rate_ratio": round(float(df_full[hi].app_installed.mean() / df_full[~hi].app_installed.mean()), 2),
+            "churn_rate_ratio": round(float(df_full[~hi].churned.mean() / df_full[hi].churned.mean()), 2)}
